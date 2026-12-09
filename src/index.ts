@@ -124,6 +124,7 @@ function errText(e: unknown): string {
   return msg;
 }
 
+const VERSION = '0.2.2';
 const PREF_KEY = 'freellmapi-plugin';
 interface Prefs { panel: PanelId | null; model: string; useProject?: boolean; folder?: string }
 function loadPrefs(): Prefs {
@@ -150,7 +151,9 @@ const cleanups = new WeakMap<HTMLElement, () => void>();
 export function mount(container: HTMLElement, api: PluginAPI): void {
   const prefs = loadPrefs();
   // The CloudCLI sidebar's project wins; without one, the folder picked in the header is used.
-  let hostProject = api.context.project;
+  // CloudCLI names projects by their id; show the folder name instead.
+  const named = (p: { name: string; path: string } | null) => (p && p.path ? { name: p.path.split('/').filter(Boolean).pop() || p.name, path: p.path } : null);
+  let hostProject = named(api.context.project);
   const pickedProject = (): { name: string; path: string } | null =>
     prefs.folder ? { name: prefs.folder.split('/').filter(Boolean).pop() ?? prefs.folder, path: prefs.folder } : null;
   let project = hostProject ?? pickedProject();
@@ -245,6 +248,7 @@ export function mount(container: HTMLElement, api: PluginAPI): void {
         model: modelSel.value, messages: history,
         project: project ? { name: project.name, path: project.path } : null,
         useProject: projBox.checked,
+        clientVersion: VERSION,
       });
       pending.content = r.content || '(empty reply)';
       const steps = r.steps ?? [];
@@ -425,8 +429,8 @@ export function mount(container: HTMLElement, api: PluginAPI): void {
   renderProject();
   void loadFolders();
   const unsubscribe = api.onContextChange((ctx) => {
-    if (ctx.project?.path === hostProject?.path) return;
-    hostProject = ctx.project;
+    if ((ctx.project?.path || null) === (hostProject?.path ?? null)) return;
+    hostProject = named(ctx.project);
     project = hostProject ?? pickedProject();
     if (!busy) { messages = loadHistory(project?.path); renderMessages(); }
     renderProject();

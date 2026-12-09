@@ -194,10 +194,19 @@ const routes: Record<string, Handler> = {
 
     // With a project, prepend its context and let the model explore it read-only.
     let root: string | null = null;
+    let rootError: string | null = null;
     const project = body.project as { name?: string; path?: string } | null | undefined;
     if (project?.path && body.useProject !== false) {
-      try { root = validateProject(project.path); } catch { root = null; }
+      try { root = validateProject(project.path); } catch (e) { rootError = (e as Error).message; }
     }
+    // Diagnostics only: which project a chat carried, never message content.
+    try {
+      fs.mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
+      fs.writeFileSync(path.join(CONFIG_DIR, 'last-chat.json'), JSON.stringify({
+        at: new Date().toISOString(), version: body.clientVersion ?? null, project: project ?? null,
+        useProject: body.useProject ?? null, root, rootError, model,
+      }, null, 2) + '\n', { mode: 0o600 });
+    } catch { /* best effort */ }
     const messages: ChatTurn[] = root
       ? [{ role: 'system', content: buildSystemPrompt(root, project?.name || path.basename(root)) }, ...history]
       : [...history];

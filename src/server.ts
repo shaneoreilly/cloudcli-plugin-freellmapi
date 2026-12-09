@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { mergeOpencodeConfig, stripJsonComments } from './opencode.js';
+import { PROJECT_TOOLS, buildSystemPrompt, runTool, validateProject } from './project.js';
 
 // ── Config ──────────────────────────────────────────────────────────────
 
@@ -96,6 +97,20 @@ interface RouterModel {
   context_window?: number; supported_parameters?: string[];
 }
 
+const MAX_TOOL_ROUNDS = 8;
+
+interface ToolCall { id: string; type?: string; function: { name: string; arguments: string } }
+interface ChatTurn { role: string; content: string | null; tool_calls?: ToolCall[]; tool_call_id?: string }
+
+function describeStep(name: string, rawArgs: string): string {
+  let a: Record<string, unknown> = {};
+  try { a = JSON.parse(rawArgs || '{}') as Record<string, unknown>; } catch { /* show raw name only */ }
+  if (name === 'read_file') return `read ${a.path ?? '?'}`;
+  if (name === 'list_dir') return `listed ${a.path ?? '.'}`;
+  if (name === 'search') return `searched "${a.query ?? ''}"`;
+  return name;
+}
+
 /** Router-level aliases (auto, auto:<profile>, fusion, Claude routing names), not real models. */
 export function isVirtualModel(id: string): boolean {
   return id === 'auto' || id.startsWith('auto:') || id.startsWith('auto-') || id === 'fusion' || /^claude-/.test(id);
@@ -172,21 +187,54 @@ const routes: Record<string, Handler> = {
   },
 
   'POST /chat': async (body) => {
+    const cfg = readConfig();
     const model = String(body.model || 'auto');
-    const messages = Array.isArray(body.messages) ? body.messages : [];
-    if (!messages.length) throw new HttpError(400, 'Nothing to send.');
-    const res = await router(readConfig(), 'POST', '/v1/chat/completions', {
-      model, messages, stream: false,
-    }, CHAT_TIMEOUT_MS);
-    if (res.status !== 200) throw new HttpError(res.status, errorMessage(res.body, res.status));
-    const out = res.body as { choices?: { message?: { content?: string } }[]; usage?: unknown; model?: string };
-    return {
-      content: out.choices?.[0]?.message?.content ?? '',
-      routedVia: res.headers.get('x-routed-via'),
-      model: out.model ?? model,
-      usage: out.usage ?? null,
-      ms: res.ms,
-    };
+    const history = (Array.isArray(body.messages) ? body.messages : []) as ChatTurn[];
+    if (!history.length) throw new HttpError(400, 'Nothing to send.');
+
+    // With a project, prepend its context and let the model explore it read-only.
+    let root: string | null = null;
+    const project = body.project as { name?: string; path?: string } | null | undefined;
+    if (project?.path && body.useProject !== false) {
+      try { root = validateProject(project.path); } catch { root = null; }
+    }
+    const messages: ChatTurn[] = root
+      ? [{ role: 'system', content: buildSystemPrompt(root, project?.name || path.basename(root)) }, ...history]
+      : [...history];
+
+    const started = Date.now();
+    const steps: string[] = [];
+    const routes = new Set<string>();
+    let tokens = 0;
+    for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
+      const lastRound = round === MAX_TOOL_ROUNDS;
+      if (lastRound && steps.length) {
+        messages.push({ role: 'user', content: 'Stop using tools now. Answer my question using what you have already found, and say if anything is still unknown.' });
+      }
+      const res = await router(cfg, 'POST', '/v1/chat/completions', {
+        model, messages, stream: false,
+        ...(root && !lastRound ? { tools: PROJECT_TOOLS, tool_choice: 'auto' } : {}),
+      }, CHAT_TIMEOUT_MS);
+      if (res.status !== 200) throw new HttpError(res.status, errorMessage(res.body, res.status));
+      const via = res.headers.get('x-routed-via');
+      if (via) routes.add(via);
+      const out = res.body as { choices?: { message?: ChatTurn }[]; usage?: { total_tokens?: number } };
+      tokens += out.usage?.total_tokens ?? 0;
+      const msg = out.choices?.[0]?.message;
+      const calls = msg?.tool_calls ?? [];
+      if (!root || !calls.length || lastRound) {
+        let content = msg?.content ?? '';
+        if (!content.trim() && steps.length) content = `The model looked at ${steps.length} things (${steps.slice(-5).join(', ')}) but returned no answer. Try again, ask a narrower question, or pick a specific model.`;
+        return { content, routedVia: [...routes].join(' → ') || null, steps, usage: { total_tokens: tokens }, ms: Date.now() - started };
+      }
+      messages.push({ role: 'assistant', content: msg?.content ?? null, tool_calls: calls });
+      for (const call of calls) {
+        const result = runTool(root, call.function.name, call.function.arguments);
+        steps.push(describeStep(call.function.name, call.function.arguments));
+        messages.push({ role: 'tool', tool_call_id: call.id, content: result });
+      }
+    }
+    throw new HttpError(500, 'Tool loop ended unexpectedly.');
   },
 
   'GET /clients': async () => {

@@ -40,6 +40,7 @@ display:flex;height:100%;min-height:0;background:var(--bg);color:var(--fg);font:
 .fl-head{display:flex;gap:8px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--b)}
 .fl-head strong{font-size:14px;margin-right:auto}
 .fl-head select{max-width:min(280px,45vw)}
+.fl-proj{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--mu);white-space:nowrap;max-width:240px;overflow:hidden;text-overflow:ellipsis}
 .fl select,.fl input,.fl textarea{font:inherit;color:var(--fg);background:var(--cd);border:1px solid var(--b);border-radius:8px;padding:6px 8px}
 .fl-btn{border:1px solid var(--b);background:var(--cd);border-radius:8px;padding:6px 12px}
 .fl-btn:hover{background:var(--hov)}
@@ -124,18 +125,32 @@ function errText(e: unknown): string {
 }
 
 const PREF_KEY = 'freellmapi-plugin';
-function loadPrefs(): { panel: PanelId | null; model: string } {
+interface Prefs { panel: PanelId | null; model: string; useProject?: boolean }
+function loadPrefs(): Prefs {
   try { return { panel: 'status', model: 'auto', ...JSON.parse(localStorage.getItem(PREF_KEY) ?? '{}') }; } catch { return { panel: 'status', model: 'auto' }; }
 }
-function savePrefs(p: { panel: PanelId | null; model: string }): void {
+function savePrefs(p: Prefs): void {
   try { localStorage.setItem(PREF_KEY, JSON.stringify(p)); } catch { /* ignore */ }
+}
+
+/** Chat history is kept per project in this browser, capped to the last 60 messages. */
+const historyKey = (projectPath: string | undefined) => `${PREF_KEY}:chat:${projectPath ?? '(no project)'}`;
+function loadHistory(projectPath: string | undefined): ChatMessage[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(historyKey(projectPath)) ?? '[]') as ChatMessage[];
+    return Array.isArray(raw) ? raw.filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string') : [];
+  } catch { return []; }
+}
+function saveHistory(projectPath: string | undefined, messages: ChatMessage[]): void {
+  try { localStorage.setItem(historyKey(projectPath), JSON.stringify(messages.slice(-60))); } catch { /* storage full or blocked */ }
 }
 
 const cleanups = new WeakMap<HTMLElement, () => void>();
 
 export function mount(container: HTMLElement, api: PluginAPI): void {
   const prefs = loadPrefs();
-  const messages: ChatMessage[] = [];
+  let project = api.context.project;
+  let messages: ChatMessage[] = loadHistory(project?.path);
   let busy = false;
   let config: ConfigInfo = { url: '', hasKey: false, keyHint: '' };
 
@@ -145,11 +160,20 @@ export function mount(container: HTMLElement, api: PluginAPI): void {
   const style = el('style', {}, CSS);
   const modelSel = el('select', { 'aria-label': 'Model' });
   const clearBtn = el('button', { class: 'fl-btn', type: 'button' }, 'New chat');
+  const projBox = el('input', { type: 'checkbox' });
+  projBox.checked = prefs.useProject !== false;
+  const projName = el('span');
+  const projToggle = el('label', { class: 'fl-proj', title: 'Give the model this project\'s CLAUDE.md/README and read-only access to its files' }, projBox, projName);
+  function renderProject(): void {
+    projToggle.style.display = project ? '' : 'none';
+    projName.textContent = project ? `Project: ${project.name}` : '';
+  }
+  projBox.addEventListener('change', () => { prefs.useProject = projBox.checked; savePrefs(prefs); });
   const msgs = el('div', { class: 'fl-msgs' });
   const input = el('textarea', { rows: '1', placeholder: 'Message your FreeLLMAPI router…  (Enter to send, Shift+Enter for a new line)' });
   const sendBtn = el('button', { class: 'fl-btn primary', type: 'button' }, 'Send');
   const chat = el('section', { class: 'fl-chat' },
-    el('div', { class: 'fl-head' }, el('strong', {}, 'FreeLLMAPI'), modelSel, clearBtn),
+    el('div', { class: 'fl-head' }, el('strong', {}, 'FreeLLMAPI'), projToggle, modelSel, clearBtn),
     msgs,
     el('div', { class: 'fl-compose' }, input, sendBtn));
   const sideTitle = el('h3');
@@ -197,13 +221,22 @@ export function mount(container: HTMLElement, api: PluginAPI): void {
     renderMessages();
     try {
       const history = messages.filter((m) => m !== pending && !m.error).map(({ role, content }) => ({ role, content }));
-      const r = await call<{ content: string; routedVia: string | null; ms: number; usage: { total_tokens?: number } | null }>('POST', 'chat', { model: modelSel.value, messages: history });
+      const r = await call<{ content: string; routedVia: string | null; ms: number; steps?: string[]; usage: { total_tokens?: number } | null }>('POST', 'chat', {
+        model: modelSel.value, messages: history,
+        project: project ? { name: project.name, path: project.path } : null,
+        useProject: projBox.checked,
+      });
       pending.content = r.content || '(empty reply)';
-      pending.meta = [r.routedVia ? `via ${r.routedVia}` : null, `${(r.ms / 1000).toFixed(1)}s`, r.usage?.total_tokens ? `${fmt(r.usage.total_tokens)} tokens` : null].filter(Boolean).join(' · ');
+      const steps = r.steps ?? [];
+      pending.meta = [
+        steps.length ? `${steps.length} file step${steps.length > 1 ? 's' : ''}: ${steps.slice(0, 6).join(', ')}${steps.length > 6 ? '…' : ''}` : null,
+        r.routedVia ? `via ${r.routedVia}` : null, `${(r.ms / 1000).toFixed(1)}s`, r.usage?.total_tokens ? `${fmt(r.usage.total_tokens)} tokens` : null,
+      ].filter(Boolean).join(' · ');
     } catch (e) {
       pending.content = errText(e); pending.error = true; pending.meta = undefined;
     } finally {
       busy = false; sendBtn.disabled = false; sendBtn.textContent = 'Send';
+      saveHistory(project?.path, messages);
       renderMessages();
       if (prefs.panel === 'status' || prefs.panel === 'usage') void renderPanel();
     }
@@ -214,7 +247,7 @@ export function mount(container: HTMLElement, api: PluginAPI): void {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(); }
   });
   input.addEventListener('input', () => { input.style.height = 'auto'; input.style.height = `${Math.min(input.scrollHeight, 180)}px`; });
-  clearBtn.addEventListener('click', () => { messages.length = 0; renderMessages(); input.focus(); });
+  clearBtn.addEventListener('click', () => { messages = []; saveHistory(project?.path, messages); renderMessages(); input.focus(); });
   modelSel.addEventListener('change', () => { prefs.model = modelSel.value; savePrefs(prefs); });
 
   async function loadModels(): Promise<void> {
@@ -369,13 +402,20 @@ export function mount(container: HTMLElement, api: PluginAPI): void {
   }
 
   // ── Start ──
+  renderProject();
+  const unsubscribe = api.onContextChange((ctx) => {
+    if (ctx.project?.path === project?.path) return;
+    project = ctx.project;
+    if (!busy) { messages = loadHistory(project?.path); renderMessages(); }
+    renderProject();
+  });
   openPanel(prefs.panel);
   void refreshConfig().then(() => {
     if (!config.url || !config.hasKey) openPanel('settings');
     else if (prefs.panel) void renderPanel();
   });
   const timer = setInterval(() => { if (prefs.panel === 'status' && !document.hidden) void renderPanel(); }, 60_000);
-  cleanups.set(container, () => clearInterval(timer));
+  cleanups.set(container, () => { clearInterval(timer); unsubscribe(); });
 }
 
 export function unmount(container: HTMLElement): void {

@@ -4,7 +4,9 @@ A [CloudCLI](https://github.com/cloudcli-ai/cloudcli) tab for a self-hosted [Fre
 
 ![FreeLLMAPI tab](docs/screenshot.png)
 
-- **Chat** (left): talk to the router with `auto`, a named chain such as `auto:coding`, or a specific model. Each reply shows which provider answered, how long it took and the tokens used.
+- **Chat** (left): talk to the router with `auto`, a named chain such as `auto:coding`, or a specific model. Each reply shows which provider answered, how long it took, the tokens used, and any files the model looked at.
+  - **Project context**: with a project selected in CloudCLI and the **Project** box ticked, the model gets the project's top-level file list plus its `CLAUDE.md`, `AGENTS.md` and `README.md`, and can explore it with three read-only tools: `list_dir`, `read_file` and `search`. It cannot write files or run commands. Paths outside the project (including through symlinks) and secret-looking files (`.env`, `*.key`, `id_ed25519`, `credentials*`, `.npmrc`…) are refused.
+  - **History** is kept per project in your browser (last 60 messages) until you click **New chat**.
 - **Side panel** (right), switched from an icon bar:
   - **Status**: whether the router is up, how many models are ready, which ones are rate-limited right now, and your named profiles.
   - **Usage**: requests and tokens this month, by provider, plus any keys with a monthly cap.
@@ -36,7 +38,9 @@ All with the unified key: `GET /api/ping`, `GET /v1/models`, `GET /v1/usage` and
 
 - Answers come from free-tier models. Claude model names on the router are routing aliases, not Anthropic models.
 - Many free tiers may use your prompts for training. Don't send secrets through it.
-- Chat is not streamed and is kept in memory only; it clears when you reload the tab.
+- With project context on, file contents the model reads are sent to whichever free provider answers. Untick **Project** for anything you wouldn't paste into a public chatbot.
+- Free models vary a lot at tool use; if one wanders, pick a stronger model in the header or ask a narrower question.
+- Chat is not streamed.
 
 ## Development
 

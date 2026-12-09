@@ -1,0 +1,13 @@
+{
+  "name": "freellmapi",
+  "displayName": "FreeLLMAPI",
+  "version": "0.1.0",
+  "description": "Chat with your FreeLLMAPI router, watch provider status and usage, and point local CLIs at it.",
+  "author": "shaneoreilly",
+  "icon": "icon.svg",
+  "type": "module",
+  "slot": "tab",
+  "entry": "dist/index.js",
+  "server": "dist/server.js",
+  "permissions": []
+}

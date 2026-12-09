@@ -8,7 +8,7 @@ import type { PluginAPI } from './types.js';
 
 type PanelId = 'status' | 'usage' | 'setup' | 'settings';
 interface ChatMessage { role: 'user' | 'assistant'; content: string; meta?: string; error?: boolean }
-interface ConfigInfo { url: string; hasKey: boolean; keyHint: string }
+interface ConfigInfo { url: string; hasKey: boolean; keyHint: string; version?: string | null }
 interface StatusInfo {
   online: boolean; latencyMs: number; catalog: number; connected: number; ready: number;
   paused: { id: string; name: string; reason: string }[]; reasons: Record<string, number>; profiles: string[];
@@ -40,6 +40,7 @@ display:flex;height:100%;min-height:0;background:var(--bg);color:var(--fg);font:
 .fl-head{display:flex;gap:8px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--b)}
 .fl-head strong{font-size:14px;margin-right:auto}
 .fl-head select{max-width:min(280px,45vw)}
+.fl-update{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:8px 14px;font-size:13px;background:var(--hov);border-bottom:1px solid var(--b)}
 .fl-proj{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--mu);white-space:nowrap;max-width:240px;overflow:hidden;text-overflow:ellipsis}
 .fl select,.fl input,.fl textarea{font:inherit;color:var(--fg);background:var(--cd);border:1px solid var(--b);border-radius:8px;padding:6px 8px}
 .fl-btn{border:1px solid var(--b);background:var(--cd);border-radius:8px;padding:6px 12px}
@@ -124,7 +125,7 @@ function errText(e: unknown): string {
   return msg;
 }
 
-const VERSION = '0.2.2';
+const VERSION = '0.2.3';
 const PREF_KEY = 'freellmapi-plugin';
 interface Prefs { panel: PanelId | null; model: string; useProject?: boolean; folder?: string }
 function loadPrefs(): Prefs {
@@ -421,6 +422,11 @@ export function mount(container: HTMLElement, api: PluginAPI): void {
 
   async function refreshConfig(): Promise<void> {
     try { config = await call<ConfigInfo>('GET', 'config'); } catch { /* server not ready */ }
+    if (config.version && config.version !== VERSION && !root.querySelector('.fl-update')) {
+      const reload = el('button', { class: 'fl-btn', type: 'button' }, 'Reload');
+      reload.addEventListener('click', () => location.reload());
+      chat.prepend(el('div', { class: 'fl-update' }, `FreeLLMAPI plugin ${config.version} is installed but this page is still running ${VERSION}. Reload the page to update.`, reload));
+    }
     renderMessages();
     await loadModels();
   }

@@ -98,6 +98,9 @@ interface RouterModel {
 }
 
 const MAX_TOOL_ROUNDS = 8;
+const PLUGIN_VERSION = (() => {
+  try { return (JSON.parse(fs.readFileSync(new URL('../manifest.json', import.meta.url), 'utf-8')) as { version?: string }).version ?? null; } catch { return null; }
+})();
 
 interface ToolCall { id: string; type?: string; function: { name: string; arguments: string } }
 interface ChatTurn { role: string; content: string | null; tool_calls?: ToolCall[]; tool_call_id?: string }
@@ -123,7 +126,7 @@ type Handler = (body: Record<string, unknown>, query: URLSearchParams) => Promis
 const routes: Record<string, Handler> = {
   'GET /config': async () => {
     const cfg = readConfig();
-    return { url: cfg.url, hasKey: Boolean(cfg.key), keyHint: keyHint(cfg.key) };
+    return { url: cfg.url, hasKey: Boolean(cfg.key), keyHint: keyHint(cfg.key), version: PLUGIN_VERSION };
   },
 
   'POST /config': async (body) => {

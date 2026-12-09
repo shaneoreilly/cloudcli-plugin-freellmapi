@@ -125,7 +125,7 @@ function errText(e: unknown): string {
 }
 
 const PREF_KEY = 'freellmapi-plugin';
-interface Prefs { panel: PanelId | null; model: string; useProject?: boolean }
+interface Prefs { panel: PanelId | null; model: string; useProject?: boolean; folder?: string }
 function loadPrefs(): Prefs {
   try { return { panel: 'status', model: 'auto', ...JSON.parse(localStorage.getItem(PREF_KEY) ?? '{}') }; } catch { return { panel: 'status', model: 'auto' }; }
 }
@@ -149,7 +149,11 @@ const cleanups = new WeakMap<HTMLElement, () => void>();
 
 export function mount(container: HTMLElement, api: PluginAPI): void {
   const prefs = loadPrefs();
-  let project = api.context.project;
+  // The CloudCLI sidebar's project wins; without one, the folder picked in the header is used.
+  let hostProject = api.context.project;
+  const pickedProject = (): { name: string; path: string } | null =>
+    prefs.folder ? { name: prefs.folder.split('/').filter(Boolean).pop() ?? prefs.folder, path: prefs.folder } : null;
+  let project = hostProject ?? pickedProject();
   let messages: ChatMessage[] = loadHistory(project?.path);
   let busy = false;
   let config: ConfigInfo = { url: '', hasKey: false, keyHint: '' };
@@ -163,17 +167,33 @@ export function mount(container: HTMLElement, api: PluginAPI): void {
   const projBox = el('input', { type: 'checkbox' });
   projBox.checked = prefs.useProject !== false;
   const projName = el('span');
+  const folderSel = el('select', { 'aria-label': 'Project folder', title: 'No project is selected in the CloudCLI sidebar; pick a folder for the chat to read' });
   const projToggle = el('label', { class: 'fl-proj', title: 'Give the model this project\'s CLAUDE.md/README and read-only access to its files' }, projBox, projName);
   function renderProject(): void {
-    projToggle.style.display = project ? '' : 'none';
-    projName.textContent = project ? `Project: ${project.name}` : '';
+    projName.textContent = hostProject ? `Project: ${hostProject.name}` : 'Project:';
+    folderSel.style.display = hostProject ? 'none' : '';
+    projBox.disabled = !project;
   }
+  async function loadFolders(): Promise<void> {
+    let folders: { name: string; path: string }[] = [];
+    try { folders = await call<{ name: string; path: string }[]>('GET', 'folders'); } catch { /* backend not ready */ }
+    if (prefs.folder && !folders.some((f) => f.path === prefs.folder)) folders.unshift({ name: prefs.folder, path: prefs.folder });
+    folderSel.replaceChildren(el('option', { value: '' }, '(none)'), ...folders.map((f) => el('option', { value: f.path }, f.name)));
+    folderSel.value = prefs.folder ?? '';
+  }
+  folderSel.addEventListener('change', () => {
+    prefs.folder = folderSel.value || undefined; savePrefs(prefs);
+    if (hostProject) return;
+    project = pickedProject();
+    if (!busy) { messages = loadHistory(project?.path); renderMessages(); }
+    renderProject();
+  });
   projBox.addEventListener('change', () => { prefs.useProject = projBox.checked; savePrefs(prefs); });
   const msgs = el('div', { class: 'fl-msgs' });
   const input = el('textarea', { rows: '1', placeholder: 'Message your FreeLLMAPI router…  (Enter to send, Shift+Enter for a new line)' });
   const sendBtn = el('button', { class: 'fl-btn primary', type: 'button' }, 'Send');
   const chat = el('section', { class: 'fl-chat' },
-    el('div', { class: 'fl-head' }, el('strong', {}, 'FreeLLMAPI'), projToggle, modelSel, clearBtn),
+    el('div', { class: 'fl-head' }, el('strong', {}, 'FreeLLMAPI'), projToggle, folderSel, modelSel, clearBtn),
     msgs,
     el('div', { class: 'fl-compose' }, input, sendBtn));
   const sideTitle = el('h3');
@@ -196,7 +216,7 @@ export function mount(container: HTMLElement, api: PluginAPI): void {
   function renderMessages(): void {
     if (!messages.length) {
       msgs.replaceChildren(el('div', { class: 'fl-empty' }, config.url
-        ? 'Ask anything. The router picks a free model and falls over to the next provider when one is rate-limited.'
+        ? (project ? `Ask about ${project.name}. The model can list, read and search its files (read-only).` : 'Ask anything. Pick a project folder in the header to let the model read your files.')
         : 'Connect your FreeLLMAPI router in Settings (gear icon) to start.'));
       return;
     }
@@ -403,9 +423,11 @@ export function mount(container: HTMLElement, api: PluginAPI): void {
 
   // ── Start ──
   renderProject();
+  void loadFolders();
   const unsubscribe = api.onContextChange((ctx) => {
-    if (ctx.project?.path === project?.path) return;
-    project = ctx.project;
+    if (ctx.project?.path === hostProject?.path) return;
+    hostProject = ctx.project;
+    project = hostProject ?? pickedProject();
     if (!busy) { messages = loadHistory(project?.path); renderMessages(); }
     renderProject();
   });

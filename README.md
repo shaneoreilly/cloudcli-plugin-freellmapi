@@ -5,7 +5,7 @@ A [CloudCLI](https://github.com/cloudcli-ai/cloudcli) tab for a self-hosted [Fre
 ![FreeLLMAPI tab](docs/screenshot.png)
 
 - **Chat** (left): talk to the router with `auto`, a named chain such as `auto:coding`, or a specific model. Each reply shows which provider answered, how long it took, the tokens used, and any files the model looked at.
-  - **Project context**: with a project selected in CloudCLI and the **Project** box ticked, the model gets the project's top-level file list plus its `CLAUDE.md`, `AGENTS.md` and `README.md`, and can explore it with three read-only tools: `list_dir`, `read_file` and `search`. It cannot write files or run commands. Paths outside the project (including through symlinks) and secret-looking files (`.env`, `*.key`, `id_ed25519`, `credentials*`, `.npmrc`…) are refused.
+  - **Project context**: with a project selected in CloudCLI's sidebar (or, if none is, a folder picked in the tab's header from `/workspace`; set `FREELLMAPI_WORKSPACE` for other roots) and the **Project** box ticked, the model gets the project's top-level file list plus its `CLAUDE.md`, `AGENTS.md` and `README.md`, and can explore it with three read-only tools: `list_dir`, `read_file` and `search`. It cannot write files or run commands. Paths outside the project (including through symlinks) and secret-looking files (`.env`, `*.key`, `id_ed25519`, `credentials*`, `.npmrc`…) are refused.
   - **History** is kept per project in your browser (last 60 messages) until you click **New chat**.
 - **Side panel** (right), switched from an icon bar:
   - **Status**: whether the router is up, how many models are ready, which ones are rate-limited right now, and your named profiles.

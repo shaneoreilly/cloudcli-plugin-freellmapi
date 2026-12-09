@@ -237,6 +237,19 @@ const routes: Record<string, Handler> = {
     throw new HttpError(500, 'Tool loop ended unexpectedly.');
   },
 
+  'GET /folders': async () => {
+    const roots = (process.env.FREELLMAPI_WORKSPACE || '/workspace').split(':').filter(Boolean);
+    const folders: { name: string; path: string }[] = [];
+    for (const root of roots) {
+      try {
+        for (const e of fs.readdirSync(root, { withFileTypes: true })) {
+          if (e.isDirectory() && !e.name.startsWith('.')) folders.push({ name: e.name, path: path.join(root, e.name) });
+        }
+      } catch { /* root missing */ }
+    }
+    return folders.sort((a, b) => a.name.localeCompare(b.name));
+  },
+
   'GET /clients': async () => {
     const cfg = readConfig();
     let opencode: 'missing' | 'configured' | 'other' = 'missing';

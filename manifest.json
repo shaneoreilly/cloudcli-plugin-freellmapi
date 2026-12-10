@@ -1,8 +1,8 @@
 {
   "name": "freellmapi",
   "displayName": "FreeLLMAPI",
-  "version": "0.2.3",
-  "description": "Chat with your FreeLLMAPI router, watch provider status and usage, and point local CLIs at it.",
+  "version": "0.3.0",
+  "description": "Control panel for your FreeLLMAPI router: provider status, usage, and one-click client setup.",
   "author": "shaneoreilly",
   "icon": "icon.svg",
   "type": "module",

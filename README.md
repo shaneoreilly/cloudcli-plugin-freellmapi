@@ -2,7 +2,7 @@
 
 A [CloudCLI](https://github.com/cloudcli-ai/cloudcli) tab for a self-hosted [FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi) router. It works in any CloudCLI install, including [HolyClaude](https://github.com/CoderLuii/HolyClaude).
 
-![FreeLLMAPI tab](docs/screenshot.png)
+![FreeLLMAPI tab](docs/screenshot-0.3.0.png)
 
 A control panel for the router, switched from a VS Code-style icon bar:
 
